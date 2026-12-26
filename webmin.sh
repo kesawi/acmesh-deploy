@@ -1,13 +1,28 @@
 #!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2025-2026 Kesawi
+#
+# webmin.sh - deploy a certificate to a local Webmin server
+#
+# Install: copy this script into acme.sh's deploy folder (default ~/.acme.sh/deploy/).
+# Usage:
+#   acme.sh --deploy -d example.com --deploy-hook webmin
+#
+# WARNING: --deploy-hook replaces the list of hooks saved for the domain. To use
+# more than one, list them all, e.g. --deploy-hook webmin,<other>
+#
+# Settings are saved in the domain's configuration file and reused at renewal.
+# Full documentation: https://github.com/kesawi/acmesh-deploy#readme
+#
+# Writes the key and certificate to one file (mode 600) and the CA certificate to
+# another, sets the extracas line in miniserv.conf, then restarts Webmin.
 
-#A script to deploy an acme.sh generatyed certificate to a local webmmin server.
-
-# Global vairables (either set here by uncommenting or in the environment before calling this script) 
+# Global variables (either set here by uncommenting or in the environment before calling this script) 
 
 #export DEPLOY_WEBMIN_DIR="/etc/webmin" # defaults to /etc/webmin
-#export DEPLOY_WEBMIN_CERTNAME="miniserve.pem" # defaults to miniserve.pem
+#export DEPLOY_WEBMIN_CERTNAME="miniserv.pem" # defaults to miniserv.pem
 #export DEPLOY_WEBMIN_CA="intermediate.crt" # defaults to intermediate.crt
-#export DEPLOY_WEBMIN_CMD="webmin restart" # defaults to service webmin restart
+#export DEPLOY_WEBMIN_CMD="service webmin restart" # defaults to service webmin restart
 #export DEPLOY_WEBMIN_CONF="miniserv.conf" # defaults to miniserv.conf
 
 
@@ -76,14 +91,16 @@ webmin_deploy() {
 
   # copy overwrite existing certificate
   _info "Copying webmin certificate files to $_target_directory"
-  cat $_ckey $_ccert > $_target_directory/$_target_certificate
+  # the file holds the private key, so keep it readable by its owner only
+  (umask 077 && cat "$_ckey" "$_ccert" > "$_target_directory/$_target_certificate") &&
+    chmod 600 "$_target_directory/$_target_certificate"
   _err_code="$?"
   if [ "$_err_code" != "0" ]; then
     _err "Error: Failed to copy private key to $_target_directory/$_target_certificate"
     return $_err_code
   fi  
   # copy intermediate certificate
-  cp $_cca $_target_directory/$_target_ca
+  cp "$_cca" "$_target_directory/$_target_ca"
   _err_code="$?"
   if [ "$_err_code" != "0" ]; then
     _err "Error: Failed to copy webmin CA certificate key to $_target_directory/$_target_ca"
@@ -92,9 +109,9 @@ webmin_deploy() {
   
   # check for intermediate string setting in Webmin configuration file and update/add
   _info "Checking for intermediate certificate string in Webmin configuration file and updating/adding"
-  if grep -q "extracas" "$_target_directory/$_target_conf"; then
+  if grep -q "^extracas=" "$_target_directory/$_target_conf"; then
 	  _info "Updating intermediate certificate string in Webmin configuration file"
-    sed -i "/extracas/c\\$_target_directory/$_target_ca" "$_target_directory/$_target_conf"
+    sed -i "s|^extracas=.*|extracas=$_target_directory/$_target_ca|" "$_target_directory/$_target_conf"
     _err_code="$?"
     if [ "$_err_code" != "0" ]; then
       _err "Error: Failed to update intermediate certificate string in Webmin configuration file"
@@ -108,7 +125,8 @@ webmin_deploy() {
         _err "Error: Failed to update intermediate certificate string in Webmin configuration file"
     return $_err_code
 	fi
-  
+  fi
+
   # restart webmin
   _info "Restarting webmin"
   $_target_cmd
